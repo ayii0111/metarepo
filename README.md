@@ -1,0 +1,41 @@
+# metarepo（指令 `mrepo`）
+
+把一個放滿 git repo 的目錄（例如 `~/projects`）變成 **meta repo**：git 只追蹤根目錄的檔案，子資料夾裡的各個 repo 用一份 `repos.tsv` 列管。換到另一台裝置時，一個指令就能照原本的資料夾結構把所有 repo 拉下來。支援 macOS、Linux、Windows，只需要 git；要自動建立 GitHub repo 的話，還需要 `gh`。
+
+## 安裝
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/ayii0111/metarepo/main/install.sh | sh
+```
+
+```powershell
+# Windows
+irm https://raw.githubusercontent.com/ayii0111/metarepo/main/install.ps1 | iex
+```
+
+安裝完會詢問要把哪個目錄做成 meta repo，輸入路徑就會直接執行 `mrepo init`。也可以事先設定 `MREPO_DIR=~/projects` 跳過詢問。
+
+本地安裝：`sh install.sh` / `.\install.ps1`（用原始碼編譯，需要 Go：`brew install go` / `winget install GoLang.Go`）
+移除：`sh uninstall.sh` / `.\uninstall.ps1`，或改用 curl / irm 執行 `uninstall.sh` / `uninstall.ps1`。移除工具不會動到 meta repo 目錄。
+
+## 用法
+
+| 指令 | 說明 |
+| --- | --- |
+| `mrepo init [目錄] [--name N] [--public] [--no-remote]` | 依序完成 git init、寫入 `.gitignore`（`/*/`）、`freeze`、在 `CLAUDE.md` 和 `README.md` 寫入管理區塊、commit，有 `gh` 時再建立 GitHub repo（預設 private）並推送。可以重複執行，用來更新 |
+| `mrepo clone <owner/名稱\|網址> [目錄]` | 新裝置用：clone meta repo，再執行 `sync` |
+| `mrepo sync [--all] [--install]` | 先 pull meta repo，再 clone 缺少的、pull 已存在的（4 個並行）。`--all` 連 archived 一起拉，`--install` 會接著執行各 repo 的 `install.sh` / `install.ps1` |
+| `mrepo freeze [--push]` | 掃描本機 repo，更新 `repos.tsv`。加 `--push` 會 commit 並推送 |
+| `mrepo status [--offline]` | 列出未提交／未推送、未登記、remote 不存在的 repo |
+| `mrepo root` | 顯示目前使用的 meta repo 目錄 |
+
+指令在 meta repo 內（含子目錄）執行時，用的就是那個 meta repo；在其他地方執行時，用最後一次 `init` / `clone` 的目錄。
+
+## 規則
+
+- **掃描**：第一層資料夾本身是 repo 就列管它；否則視為分類資料夾，列管其下一層的 repo。隱藏資料夾不列管。
+- **repos.tsv**：每行是 `路徑<TAB>remote<TAB>標籤`，remote 為 `-` 代表只在本機。
+- **標籤**：`archived`（預設不拉，放在 `archived/` 下的 repo 會自動加上）、`local`（沒有 remote）、`mac-only` / `win-only` / `linux-only`。
+- **freeze 的處理方式**：手動加的標籤會保留；本機沒有的項目會保留（可能只在另一台裝置上，或被 sync 略過）；同一個 remote 換了路徑會判定成搬移。
+- **CLAUDE.md 區塊**：讓進到 meta repo 目錄的 agent 知道「新建 repo 後要 `mrepo freeze --push`」等規則。區塊外的內容不會被動到。
