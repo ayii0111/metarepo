@@ -13,13 +13,54 @@ import (
 
 const workers = 4
 
-func cmdSync(root string, all, install bool) error {
-	if remoteURL(root) != "-" {
-		if _, err := git(root, "pull", "--ff-only", "-q"); err != nil {
-			fmt.Println("! 更新 meta repo 失敗：", err)
-		} else {
-			fmt.Println("✓ meta repo 已更新")
+// cmdSync never merges or overwrites: a repo either fast-forwards, gets cloned or adopted,
+// or is left untouched with an issue written to .mrepo/issues.md. dry only fetches.
+func cmdSync(root string, all, install, dry bool) error {
+	if dry {
+		fmt.Println("（--dry-run：只 fetch 與檢查，不改動任何檔案，也不寫紀錄）")
+	}
+	var mu sync.Mutex
+	var fresh []Issue
+	processed := map[string]bool{}
+	counts := map[outcome]int{}
+	show := func(path string, r result) {
+		mu.Lock()
+		defer mu.Unlock()
+		counts[r.kind]++
+		processed[path] = true
+		if r.issue != nil {
+			fresh = append(fresh, *r.issue)
 		}
+		name := path
+		if path == "." {
+			name = "(meta repo)"
+		}
+		switch r.kind {
+		case oSame:
+			if r.msg != "" {
+				fmt.Printf("· %s：%s\n", name, r.msg)
+			}
+		case oUpdated:
+			fmt.Printf("↻ %s：%s\n", name, r.msg)
+		case oCloned:
+			fmt.Printf("⇣ %s\n", name)
+		case oAdopted:
+			fmt.Printf("⊕ %s：%s\n", name, r.msg)
+		case oWould:
+			fmt.Printf("→ %s：%s\n", name, r.msg)
+		case oIssue:
+			if dry {
+				fmt.Printf("! %s：%s（實際執行時不會動它，會記錄）\n", name, r.msg)
+			} else {
+				fmt.Printf("! %s：%s（未動，已記錄）\n", name, r.msg)
+			}
+		case oFailed:
+			fmt.Printf("✗ %s：%s\n", name, r.msg)
+		}
+	}
+
+	if remoteURL(root) != "-" {
+		show(".", inspect(root, ".", "", !dry, true))
 	}
 	entries, err := readList(root)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -29,34 +70,24 @@ func cmdSync(root string, all, install bool) error {
 		return err
 	}
 
-	// 巢狀 repo（例如市場 repo 底下的 plugin）要等上層 clone 好才能 clone，
-	// 上層被略過時一起略過，因此依層級分批處理
+	// 巢狀 repo（例如市場 repo 底下的 plugin）要等上層就緒才能處理，
+	// 上層被略過時一起略過，因此依層級分批
 	parent := make([]int, len(entries))
 	level := make([]int, len(entries))
+	maxLevel := 0
 	for i := range entries {
 		parent[i] = parentEntry(entries, i)
 		for p := parent[i]; p >= 0; p = parentEntry(entries, p) {
 			level[i]++
 		}
+		maxLevel = max(maxLevel, level[i])
 	}
 	reason := make([]string, len(entries))
-	maxLevel := 0
 	for i, e := range entries {
 		reason[i] = e.skipReason(all)
-		if level[i] > maxLevel {
-			maxLevel = level[i]
-		}
 	}
-
-	const (
-		pending = iota
-		done
-		failed
-	)
-	state := make([]int, len(entries))
+	ready := make([]bool, len(entries))
 	skipped := map[string]int{}
-	good, bad := 0, 0
-	var mu sync.Mutex
 	for lv := 0; lv <= maxLevel; lv++ {
 		var wave []int
 		for i := range entries {
@@ -70,10 +101,9 @@ func cmdSync(root string, all, install bool) error {
 				skipped[reason[i]]++
 				continue
 			}
-			if p := parent[i]; p >= 0 && state[p] != done {
-				state[i] = failed
-				bad++
-				fmt.Printf("✗ %s：上層 repo %s 沒有就緒，略過\n", entries[i].Path, entries[parent[i]].Path)
+			if p := parent[i]; p >= 0 && !ready[p] {
+				fmt.Printf("✗ %s：上層 repo %s 沒有就緒，略過\n", entries[i].Path, entries[p].Path)
+				counts[oFailed]++
 				continue
 			}
 			wave = append(wave, i)
@@ -85,18 +115,9 @@ func cmdSync(root string, all, install bool) error {
 			go func() {
 				defer wg.Done()
 				for i := range jobs {
-					msg, err := syncOne(root, entries[i])
-					mu.Lock()
-					if err != nil {
-						state[i] = failed
-						bad++
-						fmt.Printf("✗ %s：%v\n", entries[i].Path, err)
-					} else {
-						state[i] = done
-						good++
-						fmt.Printf("%s %s\n", msg, entries[i].Path)
-					}
-					mu.Unlock()
+					r := syncOne(root, entries[i], dry)
+					ready[i] = r.kind != oFailed
+					show(entries[i].Path, r)
 				}
 			}()
 		}
@@ -107,7 +128,13 @@ func cmdSync(root string, all, install bool) error {
 		wg.Wait()
 	}
 
-	fmt.Printf("完成：成功 %d、失敗 %d", good, bad)
+	if dry {
+		fmt.Printf("預覽：會 clone／接管／更新 %d、需處理 %d、失敗 %d、無變更 %d",
+			counts[oWould], counts[oIssue], counts[oFailed], counts[oSame])
+	} else {
+		fmt.Printf("完成：clone %d、接管 %d、更新 %d、無變更 %d、待處理 %d、失敗 %d",
+			counts[oCloned], counts[oAdopted], counts[oUpdated], counts[oSame], counts[oIssue], counts[oFailed])
+	}
 	for r, n := range skipped {
 		fmt.Printf("、略過 %s %d", r, n)
 	}
@@ -116,9 +143,24 @@ func cmdSync(root string, all, install bool) error {
 		fmt.Println("  （archived 要一起拉：mrepo sync --all）")
 	}
 
-	if install {
+	if !dry {
+		old := loadIssues(root)
+		list := fresh
+		for _, o := range old { // 這次沒處理到的 repo，舊紀錄保留
+			if o.Kind != kAdopt && !processed[o.Path] {
+				list = append(list, o)
+			}
+		}
+		list = append(list, adoptIssues(root)...)
+		if err := saveIssues(root, list, old); err != nil {
+			return err
+		}
+		printIssueSummary(root, list)
+	}
+
+	if install && !dry {
 		for i, e := range entries {
-			if state[i] == done {
+			if ready[i] && reason[i] == "" {
 				runInstall(filepath.Join(root, filepath.FromSlash(e.Path)), e.Path)
 			}
 		}
@@ -127,31 +169,52 @@ func cmdSync(root string, all, install bool) error {
 	return nil
 }
 
-func syncOne(root string, e Entry) (string, error) {
+func printIssueSummary(root string, list []Issue) {
+	if len(list) == 0 {
+		return
+	}
+	need := 0
+	for _, i := range list {
+		if i.NeedUser {
+			need++
+		}
+	}
+	fmt.Printf("! 待處理事項 %d 項（需要你決定 %d 項），已寫入：%s\n", len(list), need, statePath(root, "issues.md"))
+}
+
+func syncOne(root string, e Entry, dry bool) result {
 	dest := filepath.Join(root, filepath.FromSlash(e.Path))
 	if isRepo(dest) {
-		if _, err := git(dest, "pull", "--ff-only", "-q"); err != nil {
-			return "", fmt.Errorf("pull 失敗（%v）", err)
-		}
-		return "↻", nil
+		return inspect(dest, e.Path, e.URL, !dry, true)
 	}
-	if ents, err := os.ReadDir(dest); err == nil {
-		for _, e := range ents {
-			if e.Name() != ".DS_Store" && e.Name() != "Thumbs.db" {
-				return "", fmt.Errorf("目錄已存在、不是 repo 且不是空的，請先移走 %s 再 sync", dest)
-			}
+	if dirState(dest) == 2 {
+		if dry {
+			return result{kind: oWould, msg: "目錄已存在：將就地接管（不覆蓋，只補缺少的檔案）"}
 		}
-		for _, e := range ents { // 只剩系統雜檔：清掉後 clone 進去
-			_ = os.Remove(filepath.Join(dest, e.Name()))
+		rec, err := adopt(dest, e.URL)
+		if err != nil {
+			i := newIssue(e.Path, dest, kAdoptFail, []string{"目錄已存在，接管失敗（已還原，檔案未被改動）：" + err.Error()})
+			return result{kind: oFailed, msg: "接管失敗：" + err.Error(), issue: &i}
 		}
+		recordAdopt(root, e.Path, rec)
+		msg := "目錄已存在，已就地接管"
+		if n := len(rec.Differ) + len(rec.LocalOnly); n > 0 {
+			msg += fmt.Sprintf("（%d 個檔案與遠端不同、%d 個只有本機有，都保留原樣，見紀錄）", len(rec.Differ), len(rec.LocalOnly))
+		}
+		return result{kind: oAdopted, msg: msg}
 	}
+	if dry {
+		return result{kind: oWould, msg: "將 clone"}
+	}
+	clearJunk(dest)
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return "", err
+		return result{kind: oFailed, msg: err.Error()}
 	}
 	if _, err := git(root, "clone", "-q", e.URL, dest); err != nil {
-		return "", fmt.Errorf("clone 失敗（%v）", err)
+		i := newIssue(e.Path, dest, kClone, []string{err.Error()})
+		return result{kind: oFailed, msg: "clone 失敗：" + err.Error(), issue: &i}
 	}
-	return "⇣", nil
+	return result{kind: oCloned}
 }
 
 func runInstall(dir, name string) {

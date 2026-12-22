@@ -17,10 +17,14 @@ const usage = `mrepo — 用一份清單管理多個 git repo 的 meta repo 工�
         有 gh 時建立 GitHub repo（預設 private）並推送。可重複執行，用來更新。
   mrepo clone <owner/名稱|網址> [目錄] [--all] [--install]
         新裝置用：clone meta repo，再拉取清單中的所有 repo
-  mrepo sync [--all] [--install]   更新 meta repo，clone 缺少的、pull 已存在的
-                                   --all：連 archived 一起；--install：之後執行各 repo 的 install 腳本
+  mrepo sync [--all] [--install] [--dry-run]
+        更新 meta repo，clone 缺少的、fast-forward 已存在的；永不合併、永不覆蓋：
+        目錄已存在但不是 repo → 就地接管（只補缺少的檔案）；分歧、本機修改擋住等 → 不動
+        無法當下處理的都寫進 <meta repo>/.mrepo/issues.md
+        --all：連 archived 一起；--install：之後執行各 repo 的 install 腳本；--dry-run：只預覽
   mrepo freeze [--push]            掃描本機 repo 更新 repos.tsv（--push：commit 並推送）
-  mrepo status [--offline]         列出未提交／未推送、未登記、remote 不存在的 repo
+  mrepo status [--offline]         列出未提交／未推送／落後、未登記、remote 不存在的 repo，
+                                   並重新檢查 .mrepo/issues.md，已解決的項目移除
   mrepo root                       顯示目前使用的 meta repo 目錄
   mrepo version
 
@@ -28,9 +32,9 @@ const usage = `mrepo — 用一份清單管理多個 git repo 的 meta repo 工�
 `
 
 type opts struct {
-	all, install, push, public, noRemote, offline bool
-	name                                          string
-	pos                                           []string
+	all, install, push, public, noRemote, offline, dry bool
+	name                                               string
+	pos                                                []string
 }
 
 func parseArgs(args []string) (opts, error) {
@@ -50,6 +54,8 @@ func parseArgs(args []string) (opts, error) {
 			o.noRemote = true
 		case a == "--offline":
 			o.offline = true
+		case a == "--dry-run" || a == "-n":
+			o.dry = true
 		case a == "--name":
 			if i+1 >= len(args) {
 				return o, fmt.Errorf("--name 需要一個值")
@@ -105,7 +111,7 @@ func run(cmd string, o opts) error {
 		fmt.Println(root)
 		return nil
 	case "sync":
-		return cmdSync(root, o.all, o.install)
+		return cmdSync(root, o.all, o.install, o.dry)
 	case "freeze":
 		return cmdFreeze(root, o.push)
 	case "status":

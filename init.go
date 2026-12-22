@@ -44,6 +44,12 @@ func claudeBlock() string {
 - 其他裝置：` + "`mrepo clone <owner>/<meta repo>`" + `；既有目錄更新用 ` + "`mrepo sync`" + `（會先 pull meta repo；` + "`--all`" + ` 含 archived、` + "`--install`" + ` 跑各 repo 安裝腳本）
 - 更新 mrepo 本身：重新執行安裝指令（mac / linux：` + "`curl -fsSL https://raw.githubusercontent.com/" + toolRepo + "/main/install.sh | MREPO_NO_PROMPT=1 sh`" + `；windows：` + "`$env:MREPO_NO_PROMPT=1; irm https://raw.githubusercontent.com/" + toolRepo + "/main/install.ps1 | iex`" + `），用 ` + "`mrepo version`" + ` 確認
 
+### 同步待處理事項（.mrepo/issues.md，只屬於本機）
+- mrepo sync 永不合併、永不覆蓋：分歧、本機修改擋住更新、remote 不一致、目錄原本就存在（就地接管後的差異檔）等，當下不處理，寫進 ` + "`.mrepo/issues.md`" + `
+- 檔案存在 = 本機還有同步問題沒處理。開始工作時若看到它，先簡短告知用戶有幾項；用戶要處理時，逐項照「狀況」「選項」做，標示「需要用戶決定」的先問用戶選哪個選項，不要自行挑會丟失資料的選項（⚠ 標記）
+- 處理完執行 ` + "`mrepo status`" + `：已解決的項目自動移除，全部解決時檔案刪除；不要手動編輯 issues.md
+- 不確定會發生什麼時，先 ` + "`mrepo sync --dry-run`" + ` 預覽
+
 ### 跨裝置交接（HANDOFF.md）
 - pull meta repo 或 ` + "`mrepo sync`" + ` 之後，若根目錄有 ` + "`HANDOFF.md`" + `，找出「完成」欄中本裝置（mac / win）未打勾的項目，依步驟執行，再照「驗證」確認
 - 完成後把本裝置打勾，commit 並 push meta repo；步驟失敗時不要硬做，在該項底下加一行「問題：…」再 push
@@ -258,9 +264,34 @@ func cmdClone(o opts) error {
 	if err != nil {
 		return err
 	}
-	if isRepo(dest) {
+	switch {
+	case isRepo(dest):
+		if have := remoteURL(dest); normURL(have) != normURL(url) {
+			return fmt.Errorf("%s 已是另一個 repo（origin：%s），為避免混用已中止", dest, have)
+		}
 		fmt.Println("· 已存在，直接同步：" + dest)
-	} else {
+	case dirState(dest) == 2:
+		// 目錄已有內容（例如另一台裝置早就有 ~/projects）：就地接管，不覆蓋
+		if o.dry {
+			fmt.Println("（--dry-run）" + dest + " 已存在且不是 repo：實際執行時會就地接管（不覆蓋，只補缺少的檔案）")
+			return nil
+		}
+		fmt.Println("→ 目錄已存在，就地接管 meta repo（不覆蓋任何檔案）：" + dest)
+		rec, err := adopt(dest, url)
+		if err != nil {
+			return fmt.Errorf("接管失敗（已還原，檔案未被改動）：%v", err)
+		}
+		recordAdopt(dest, ".", rec)
+		if n := len(rec.Differ) + len(rec.LocalOnly); n > 0 {
+			fmt.Printf("! 根目錄有 %d 個檔案與遠端不同、%d 個只有本機有，都保留原樣，見 %s\n",
+				len(rec.Differ), len(rec.LocalOnly), statePath(dest, "issues.md"))
+		}
+	default:
+		if o.dry {
+			fmt.Println("（--dry-run）會 clone 到 " + dest + "，之後才能預覽各 repo")
+			return nil
+		}
+		clearJunk(dest)
 		if err := gitInteractive("clone", url, dest); err != nil {
 			return fmt.Errorf("clone meta repo 失敗：%v", err)
 		}
@@ -269,5 +300,5 @@ func cmdClone(o opts) error {
 		return fmt.Errorf("%s 沒有 %s，不是 meta repo", dest, listFile)
 	}
 	saveRoot(dest)
-	return cmdSync(dest, o.all, o.install)
+	return cmdSync(dest, o.all, o.install, o.dry)
 }

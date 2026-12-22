@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -26,12 +27,16 @@ func cmdStatus(root string, offline bool) error {
 			probs = append(probs, "未提交 "+strconv.Itoa(countLines(out)))
 		}
 		if hasRemote {
-			n, err := git(dir, "rev-list", "--count", "@{u}..HEAD")
-			switch {
-			case err != nil:
+			counts, err := git(dir, "rev-list", "--left-right", "--count", "HEAD...@{u}")
+			if f := strings.Fields(counts); err != nil || len(f) != 2 {
 				probs = append(probs, "無 upstream")
-			case n != "0":
-				probs = append(probs, "未推送 "+n)
+			} else {
+				if f[0] != "0" {
+					probs = append(probs, "未推送 "+f[0])
+				}
+				if f[1] != "0" {
+					probs = append(probs, "落後 "+f[1]+"（依上次 fetch，mrepo sync 更新）")
+				}
 			}
 		}
 		if len(probs) > 0 {
@@ -85,10 +90,54 @@ func cmdStatus(root string, offline bool) error {
 		wg.Wait()
 	}
 
-	if issues == 0 {
+	pending, err := revalidateIssues(root, entries)
+	if err != nil {
+		return err
+	}
+	printIssueSummary(root, pending)
+	if issues == 0 && len(pending) == 0 {
 		fmt.Printf("✓ %d 個 repo 都已提交、已推送、已登記\n", len(paths))
 	}
 	return nil
+}
+
+// revalidateIssues rechecks recorded issues without network access and drops the
+// resolved ones. Fetch / clone failures can only be confirmed by the next sync.
+func revalidateIssues(root string, entries []Entry) ([]Issue, error) {
+	old := loadIssues(root)
+	url := map[string]string{}
+	for _, e := range entries {
+		url[e.Path] = e.URL
+	}
+	var list []Issue
+	seen := map[string]bool{}
+	for _, o := range old {
+		if o.Kind == kAdopt || seen[o.Path] {
+			continue
+		}
+		dir := filepath.Join(root, filepath.FromSlash(o.Path))
+		if o.Path == "." {
+			dir = root
+		}
+		switch o.Kind {
+		case kClone, kAdoptFail:
+			if !isRepo(dir) {
+				list = append(list, o)
+			}
+		case kFetch:
+			list = append(list, o)
+		default:
+			if !isRepo(dir) {
+				continue
+			}
+			seen[o.Path] = true
+			if r := inspect(dir, o.Path, url[o.Path], false, false); r.issue != nil {
+				list = append(list, *r.issue)
+			}
+		}
+	}
+	list = append(list, adoptIssues(root)...)
+	return list, saveIssues(root, list, old)
 }
 
 func countLines(s string) int {

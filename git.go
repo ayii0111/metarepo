@@ -19,7 +19,8 @@ func git(dir string, args ...string) (string, error) {
 }
 
 func gitCtx(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	// core.quotepath=false：中文檔名照原樣輸出，不被轉成 \346\226... 的跳脫形式
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.quotepath=false", "-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.CombinedOutput()
 	s := strings.TrimSpace(string(out))
