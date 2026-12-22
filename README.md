@@ -41,3 +41,4 @@ irm https://raw.githubusercontent.com/ayii0111/metarepo/main/install.ps1 | iex
 - **標籤**：`archived`（預設不拉，放在 `archived/` 下的 repo 會自動加上）、`local`（沒有 remote）、`mac-only` / `win-only` / `linux-only`。
 - **freeze 的處理方式**：手動加的標籤會保留；本機沒有的項目會保留（可能只在另一台裝置上，或被 sync 略過）；同一個 remote 換了路徑會判定成搬移。
 - **CLAUDE.md 區塊**：讓進到 meta repo 目錄的 agent 知道「新建 repo 後要 `mrepo freeze --push`」等規則。區塊外的內容不會被動到。
+- **跨裝置交接**：一次性事項寫在 meta repo 根目錄的 `HANDOFF.md`，每項有對象、步驟、驗證，以及各裝置的完成勾選。另一台裝置的 agent pull 後，會依 CLAUDE.md 區塊的規則照做、打勾並 push 回來。長期規則放 CLAUDE.md，一次性事項放 HANDOFF.md。

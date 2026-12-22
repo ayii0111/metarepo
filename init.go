@@ -41,7 +41,14 @@ func claudeBlock() string {
 - 搬移、改名、移進 archived/、刪除 repo 後，同樣執行 ` + "`mrepo freeze --push`" + `（本機沒有的項目會保留，真的不要了要手動刪掉 repos.tsv 該行）
 - 不需同步或限定平台的 repo，在 repos.tsv 第三欄加標籤：archived / local / mac-only / win-only / linux-only
 - 收尾或交接前執行 ` + "`mrepo status`" + `：列出未提交／未推送、未登記、remote 不存在的 repo
-- 其他裝置：` + "`mrepo clone <owner>/<meta repo>`" + `；既有目錄更新用 ` + "`mrepo sync`" + `（` + "`--all`" + ` 含 archived、` + "`--install`" + ` 跑各 repo 安裝腳本）
+- 其他裝置：` + "`mrepo clone <owner>/<meta repo>`" + `；既有目錄更新用 ` + "`mrepo sync`" + `（會先 pull meta repo；` + "`--all`" + ` 含 archived、` + "`--install`" + ` 跑各 repo 安裝腳本）
+- 更新 mrepo 本身：重新執行安裝指令（mac / linux：` + "`curl -fsSL https://raw.githubusercontent.com/" + toolRepo + "/main/install.sh | MREPO_NO_PROMPT=1 sh`" + `；windows：` + "`$env:MREPO_NO_PROMPT=1; irm https://raw.githubusercontent.com/" + toolRepo + "/main/install.ps1 | iex`" + `），用 ` + "`mrepo version`" + ` 確認
+
+### 跨裝置交接（HANDOFF.md）
+- pull meta repo 或 ` + "`mrepo sync`" + ` 之後，若根目錄有 ` + "`HANDOFF.md`" + `，找出「完成」欄中本裝置（mac / win）未打勾的項目，依步驟執行，再照「驗證」確認
+- 完成後把本裝置打勾，commit 並 push meta repo；步驟失敗時不要硬做，在該項底下加一行「問題：…」再 push
+- 所有裝置都打勾的項目直接刪除（git log 查得到）；檔案沒有項目時整個刪除
+- 需要請另一台裝置做的一次性事項寫進 HANDOFF.md（格式見其檔頭），不要寫進 CLAUDE.md；CLAUDE.md 只放長期規則
 - mrepo 行為要調整時，改工具原始碼 https://github.com/` + toolRepo + `，不要只改本區塊（會被 init 覆寫）
 `
 }
