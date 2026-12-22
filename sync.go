@@ -29,51 +29,85 @@ func cmdSync(root string, all, install bool) error {
 		return err
 	}
 
-	var todo []Entry
+	// 巢狀 repo（例如市場 repo 底下的 plugin）要等上層 clone 好才能 clone，
+	// 上層被略過時一起略過，因此依層級分批處理
+	parent := make([]int, len(entries))
+	level := make([]int, len(entries))
+	for i := range entries {
+		parent[i] = parentEntry(entries, i)
+		for p := parent[i]; p >= 0; p = parentEntry(entries, p) {
+			level[i]++
+		}
+	}
+	reason := make([]string, len(entries))
+	maxLevel := 0
+	for i, e := range entries {
+		reason[i] = e.skipReason(all)
+		if level[i] > maxLevel {
+			maxLevel = level[i]
+		}
+	}
+
+	const (
+		pending = iota
+		done
+		failed
+	)
+	state := make([]int, len(entries))
 	skipped := map[string]int{}
-	for _, e := range entries {
-		if r := e.skipReason(all); r != "" {
-			skipped[r]++
-			continue
-		}
-		todo = append(todo, e)
-	}
-
+	good, bad := 0, 0
 	var mu sync.Mutex
-	ok := make([]bool, len(todo))
-	jobs := make(chan int)
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range jobs {
-				e := todo[i]
-				msg, err := syncOne(root, e)
-				mu.Lock()
-				if err != nil {
-					fmt.Printf("✗ %s：%v\n", e.Path, err)
-				} else {
-					fmt.Printf("%s %s\n", msg, e.Path)
-					ok[i] = true
-				}
-				mu.Unlock()
+	for lv := 0; lv <= maxLevel; lv++ {
+		var wave []int
+		for i := range entries {
+			if level[i] != lv {
+				continue
 			}
-		}()
-	}
-	for i := range todo {
-		jobs <- i
-	}
-	close(jobs)
-	wg.Wait()
-
-	good := 0
-	for _, b := range ok {
-		if b {
-			good++
+			if p := parent[i]; p >= 0 && reason[p] != "" && reason[i] == "" {
+				reason[i] = reason[p] // 上層沒拉，裡面的也不拉
+			}
+			if reason[i] != "" {
+				skipped[reason[i]]++
+				continue
+			}
+			if p := parent[i]; p >= 0 && state[p] != done {
+				state[i] = failed
+				bad++
+				fmt.Printf("✗ %s：上層 repo %s 沒有就緒，略過\n", entries[i].Path, entries[parent[i]].Path)
+				continue
+			}
+			wave = append(wave, i)
 		}
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					msg, err := syncOne(root, entries[i])
+					mu.Lock()
+					if err != nil {
+						state[i] = failed
+						bad++
+						fmt.Printf("✗ %s：%v\n", entries[i].Path, err)
+					} else {
+						state[i] = done
+						good++
+						fmt.Printf("%s %s\n", msg, entries[i].Path)
+					}
+					mu.Unlock()
+				}
+			}()
+		}
+		for _, i := range wave {
+			jobs <- i
+		}
+		close(jobs)
+		wg.Wait()
 	}
-	fmt.Printf("完成：成功 %d、失敗 %d", good, len(todo)-good)
+
+	fmt.Printf("完成：成功 %d、失敗 %d", good, bad)
 	for r, n := range skipped {
 		fmt.Printf("、略過 %s %d", r, n)
 	}
@@ -83,8 +117,8 @@ func cmdSync(root string, all, install bool) error {
 	}
 
 	if install {
-		for i, e := range todo {
-			if ok[i] {
+		for i, e := range entries {
+			if state[i] == done {
 				runInstall(filepath.Join(root, filepath.FromSlash(e.Path)), e.Path)
 			}
 		}
@@ -100,6 +134,16 @@ func syncOne(root string, e Entry) (string, error) {
 			return "", fmt.Errorf("pull 失敗（%v）", err)
 		}
 		return "↻", nil
+	}
+	if ents, err := os.ReadDir(dest); err == nil {
+		for _, e := range ents {
+			if e.Name() != ".DS_Store" && e.Name() != "Thumbs.db" {
+				return "", fmt.Errorf("目錄已存在、不是 repo 且不是空的，請先移走 %s 再 sync", dest)
+			}
+		}
+		for _, e := range ents { // 只剩系統雜檔：清掉後 clone 進去
+			_ = os.Remove(filepath.Join(dest, e.Name()))
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return "", err

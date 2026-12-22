@@ -110,7 +110,7 @@ func TestFreeze(t *testing.T) {
 	mkRepo(t, filepath.Join(root, "solo"), "https://g/solo.git")
 	mkRepo(t, filepath.Join(root, "cat", "a"), "https://g/a.git")
 	mkRepo(t, filepath.Join(root, "cat", "nolink"), "")
-	mkRepo(t, filepath.Join(root, "cat", "a", "deep"), "https://g/deep.git") // inside a repo: ignored
+	mkRepo(t, filepath.Join(root, "cat", "a", "deep"), "https://g/deep.git") // 市場式巢狀 repo：列管
 	os.MkdirAll(filepath.Join(root, ".hidden", "x", ".git"), 0o755)
 	// 清單裡有、本機沒有的（另一台裝置的 win-only）要保留；a 從 archived 搬出來要合併
 	os.WriteFile(filepath.Join(root, listFile), []byte(
@@ -123,6 +123,7 @@ func TestFreeze(t *testing.T) {
 	got, _ := readList(root)
 	want := []Entry{
 		{Path: "cat/a", URL: "https://g/a.git", Tags: []string{"mac-only"}},
+		{Path: "cat/a/deep", URL: "https://g/deep.git"},
 		{Path: "cat/nolink", URL: "-", Tags: []string{"local"}},
 		{Path: "other", URL: "https://g/other.git", Tags: []string{"win-only"}},
 		{Path: "solo", URL: "https://g/solo.git"},
@@ -131,7 +132,16 @@ func TestFreeze(t *testing.T) {
 		t.Fatalf("list = %#v", got)
 	}
 	if !reflect.DeepEqual(rep.Moved, []string{"archived/a → cat/a"}) || !reflect.DeepEqual(rep.Missing, []string{"other"}) ||
-		!reflect.DeepEqual(rep.Added, []string{"cat/nolink", "solo"}) {
+		!reflect.DeepEqual(rep.Added, []string{"cat/a/deep", "cat/nolink", "solo"}) {
 		t.Fatalf("report = %#v", rep)
+	}
+}
+
+func TestParentEntry(t *testing.T) {
+	es := []Entry{{Path: "m"}, {Path: "m/p"}, {Path: "m/p/q"}, {Path: "mx"}}
+	for i, want := range []int{-1, 0, 1, -1} {
+		if got := parentEntry(es, i); got != want {
+			t.Errorf("%s: %d, want %d", es[i].Path, got, want)
+		}
 	}
 }

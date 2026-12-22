@@ -64,20 +64,26 @@ func remoteExists(url string) error {
 }
 
 // scanRepos lists repos under root: a first-level folder that is a repo, or else the
-// repos one level inside it (a category folder). Hidden folders are skipped.
+// repos one level inside it (a category folder). Inside every listed repo, child
+// folders that are repos of their own (e.g. plugins in a marketplace repo that ignores
+// them) are listed too, recursively. Hidden folders and submodules are skipped.
 func scanRepos(root string) ([]string, error) {
 	top, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
+	add := func(dir, rel string) {
+		out = append(out, rel)
+		out = append(out, nestedRepos(dir, rel)...)
+	}
 	for _, d := range top {
 		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
 			continue
 		}
 		p := filepath.Join(root, d.Name())
 		if isRepo(p) {
-			out = append(out, d.Name())
+			add(p, d.Name())
 			continue
 		}
 		subs, err := os.ReadDir(p)
@@ -85,13 +91,51 @@ func scanRepos(root string) ([]string, error) {
 			continue
 		}
 		for _, s := range subs {
-			if s.IsDir() && !strings.HasPrefix(s.Name(), ".") && isRepo(filepath.Join(p, s.Name())) {
-				out = append(out, d.Name()+"/"+s.Name())
+			sp := filepath.Join(p, s.Name())
+			if s.IsDir() && !strings.HasPrefix(s.Name(), ".") && isRepo(sp) {
+				add(sp, d.Name()+"/"+s.Name())
 			}
 		}
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// nestedRepos lists independent repos directly inside repo dir (and inside those).
+func nestedRepos(dir, rel string) []string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		p := filepath.Join(dir, e.Name())
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || !isRepo(p) || isSubmodule(dir, e.Name()) {
+			continue
+		}
+		r := rel + "/" + e.Name()
+		out = append(out, r)
+		out = append(out, nestedRepos(p, r)...)
+	}
+	return out
+}
+
+// isSubmodule reports whether name is a gitlink in repo dir: the parent clones it itself.
+func isSubmodule(dir, name string) bool {
+	out, err := git(dir, "ls-files", "--stage", "--", name)
+	return err == nil && strings.HasPrefix(out, "160000 ")
+}
+
+// parentEntry returns the index of the deepest other entry that contains entries[i].
+func parentEntry(entries []Entry, i int) int {
+	best := -1
+	for j, o := range entries {
+		if j != i && strings.HasPrefix(entries[i].Path, o.Path+"/") &&
+			(best < 0 || len(o.Path) > len(entries[best].Path)) {
+			best = j
+		}
+	}
+	return best
 }
 
 // --- 設定：記住最後一次 init / clone 的 meta repo ---

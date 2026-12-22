@@ -34,7 +34,9 @@ irm https://raw.githubusercontent.com/ayii0111/metarepo/main/install.ps1 | iex
 
 ## 規則
 
-- **掃描**：第一層資料夾本身是 repo 就列管它；否則視為分類資料夾，列管其下一層的 repo。隱藏資料夾不列管。
+- **掃描**：第一層資料夾本身是 repo 就列管它；否則視為分類資料夾，列管其下一層的 repo。
+- **巢狀 repo**：已列管 repo 的直接子資料夾，如果是獨立 repo（例如市場 repo 用 `/*/` 排除、底下各 plugin 自成 repo），也會一併列管，可以多層。`sync` 會先 clone 上層再 clone 裡面的，上層被略過時，裡面的也一起略過。submodule 由上層 repo 自己管理，不列管；隱藏資料夾也不列管。
+- **目錄已存在**：空目錄（或只剩 `.DS_Store`）會直接 clone 進去；目錄非空但不是 repo 時，sync 會報錯並請你先移走。
 - **repos.tsv**：每行是 `路徑<TAB>remote<TAB>標籤`，remote 為 `-` 代表只在本機。
 - **標籤**：`archived`（預設不拉，放在 `archived/` 下的 repo 會自動加上）、`local`（沒有 remote）、`mac-only` / `win-only` / `linux-only`。
 - **freeze 的處理方式**：手動加的標籤會保留；本機沒有的項目會保留（可能只在另一台裝置上，或被 sync 略過）；同一個 remote 換了路徑會判定成搬移。

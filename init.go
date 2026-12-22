@@ -36,7 +36,7 @@ func upsertBlock(content, body string) string {
 func claudeBlock() string {
 	return `## meta repo（由 mrepo 管理）
 - 本目錄是 meta repo：git 只追蹤根目錄的檔案；子資料夾裡的各個 repo 由 ` + "`repos.tsv`" + ` 列管（.gitignore 排除所有子資料夾）
-- 列管規則：第一層資料夾本身是 repo 就列管它；否則視為分類資料夾，列管其下一層的 repo（更深的不列管）
+- 列管規則：第一層資料夾本身是 repo 就列管它；否則視為分類資料夾，列管其下一層的 repo。已列管 repo 的直接子資料夾若是獨立 repo（例如市場 repo 底下各 plugin），也一併列管（可多層）；submodule 與隱藏資料夾除外
 - **新建 repo 並設定 remote、推上去之後，務必執行 ` + "`mrepo freeze --push`" + `**，把它登記進清單並推送 meta repo，否則其他裝置拉不到
 - 搬移、改名、移進 archived/、刪除 repo 後，同樣執行 ` + "`mrepo freeze --push`" + `（本機沒有的項目會保留，真的不要了要手動刪掉 repos.tsv 該行）
 - 不需同步或限定平台的 repo，在 repos.tsv 第三欄加標籤：archived / local / mac-only / win-only / linux-only
