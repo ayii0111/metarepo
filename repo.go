@@ -22,7 +22,10 @@ const (
 	oWould  // --dry-run：會有變更
 	oIssue  // 不動，留下待處理事項
 	oFailed // clone / 接管失敗：目錄沒有就緒
+	oLocal  // 本機有、遠端找不到：只回報，不留待處理事項
 )
+
+var errNoRemote = errors.New("本機有、遠端找不到（不存在或沒有權限）")
 
 type result struct {
 	kind  outcome
@@ -70,7 +73,10 @@ func inspect(dir, path, wantURL string, apply, fetch bool) result {
 		}
 	}
 	if fetch {
-		if _, err := git(dir, "fetch", "-q", "origin"); err != nil {
+		if out, err := git(dir, "fetch", "-q", "origin"); err != nil {
+			if path != "." && noRemoteRepo(out) {
+				return result{kind: oLocal, msg: errNoRemote.Error()}
+			}
 			return issue(kFetch, err.Error())
 		}
 	}
@@ -193,7 +199,10 @@ func adopt(dir, url string) (adoptRec, error) {
 	if _, err := git(dir, "remote", "add", "origin", url); err != nil {
 		return rollback(err)
 	}
-	if _, err := git(dir, "fetch", "-q", "origin"); err != nil {
+	if out, err := git(dir, "fetch", "-q", "origin"); err != nil {
+		if noRemoteRepo(out) {
+			return rollback(errNoRemote)
+		}
 		return rollback(fmt.Errorf("fetch 失敗：%v", err))
 	}
 	_, _ = git(dir, "remote", "set-head", "origin", "-a")
@@ -257,9 +266,10 @@ func saveAdopted(root string, m map[string]adoptRec) {
 	}
 }
 
+// recordAdopt keeps only folders with differing files: local-only files are just reported.
 func recordAdopt(root, path string, rec adoptRec) {
 	m := loadAdopted(root)
-	if len(rec.Differ)+len(rec.LocalOnly) == 0 {
+	if len(rec.Differ) == 0 {
 		delete(m, path)
 	} else {
 		m[path] = rec
@@ -268,7 +278,8 @@ func recordAdopt(root, path string, rec adoptRec) {
 }
 
 // adoptIssues rechecks every adopted folder: a file stops counting once it matches HEAD
-// (remote version taken, or local version committed) or is no longer untracked.
+// (remote version taken, or local version committed). Local-only files are listed for
+// reference and never keep the issue open.
 func adoptIssues(root string) []Issue {
 	m := loadAdopted(root)
 	var out []Issue
@@ -283,18 +294,16 @@ func adoptIssues(root string) []Issue {
 		}
 		differ := intersect(rec.Differ, lines(must(git(dir, "diff", "--name-only", "HEAD"))))
 		local := intersect(rec.LocalOnly, localOnly(dir))
-		if len(differ)+len(local) == 0 {
+		if len(differ) == 0 {
 			delete(m, path)
 			continue
 		}
 		m[path] = adoptRec{Time: rec.Time, Differ: differ, LocalOnly: local}
 		d := []string{"接管時間：" + rec.Time + "（目錄原本就存在，沒有覆蓋任何檔案，只補上缺少的）"}
-		if len(differ) > 0 {
-			d = append(d, fmt.Sprintf("與遠端內容不同、保留本機版本的檔案 %d 個：", len(differ)))
-			d = append(d, capList(differ, 30)...)
-		}
+		d = append(d, fmt.Sprintf("與遠端內容不同、保留本機版本的檔案 %d 個：", len(differ)))
+		d = append(d, capList(differ, 30)...)
 		if len(local) > 0 {
-			d = append(d, fmt.Sprintf("只有本機有的檔案 %d 個：", len(local)))
+			d = append(d, fmt.Sprintf("只有本機有的檔案 %d 個（僅供參考，不需處理）：", len(local)))
 			d = append(d, capList(local, 30)...)
 		}
 		i := newIssue(path, dir, kAdopt, d)

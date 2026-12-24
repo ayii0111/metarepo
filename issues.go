@@ -190,7 +190,6 @@ func newIssue(path, dir, kind string, detail []string) Issue {
 			"逐檔比較：`git diff -- <檔案>`（本機版本 vs 遠端版本）",
 			"採用遠端版本：`git checkout -- <檔案>`",
 			"保留本機版本：`git add <檔案>`、`git commit`，再 `git push`",
-			"本機獨有的檔案：要留就 `git add` 後 commit；不要就刪除，或加進 .gitignore",
 		}
 	}
 	return i

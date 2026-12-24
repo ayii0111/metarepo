@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -59,6 +60,8 @@ func cmdSync(root string, all, install, push, dry bool) error {
 			} else {
 				fmt.Printf("! %s：%s（未動，已記錄）\n", name, r.msg)
 			}
+		case oLocal:
+			fmt.Printf("· %s：%s，未動\n", name, r.msg)
 		case oFailed:
 			fmt.Printf("✗ %s：%s\n", name, r.msg)
 		}
@@ -125,7 +128,8 @@ func cmdSync(root string, all, install, push, dry bool) error {
 				defer wg.Done()
 				for i := range jobs {
 					r := syncOne(root, entries[i], push, dry)
-					ready[i] = r.kind != oFailed
+					ready[i] = r.kind != oFailed &&
+						(r.kind != oLocal || isRepo(filepath.Join(root, filepath.FromSlash(entries[i].Path))))
 					show(entries[i].Path, r)
 				}
 			}()
@@ -143,6 +147,9 @@ func cmdSync(root string, all, install, push, dry bool) error {
 	} else {
 		fmt.Printf("完成：clone %d、接管 %d、更新 %d、推送 %d、無變更 %d、待處理 %d、失敗 %d",
 			counts[oCloned], counts[oAdopted], counts[oUpdated], counts[oPushed], counts[oSame], counts[oIssue], counts[oFailed])
+	}
+	if n := counts[oLocal]; n > 0 {
+		fmt.Printf("、遠端找不到 %d", n)
 	}
 	for r, n := range skipped {
 		fmt.Printf("、略過 %s %d", r, n)
@@ -202,17 +209,26 @@ func syncOne(root string, e Entry, push, dry bool) result {
 	}
 	if dirState(dest) == 2 {
 		if dry {
+			if out, err := git(root, "ls-remote", "--heads", e.URL); err != nil && noRemoteRepo(out) {
+				return result{kind: oLocal, msg: errNoRemote.Error()}
+			}
 			return result{kind: oWould, msg: "目錄已存在：將就地接管（不覆蓋，只補缺少的檔案）"}
 		}
 		rec, err := adopt(dest, e.URL)
+		if errors.Is(err, errNoRemote) {
+			return result{kind: oLocal, msg: err.Error()}
+		}
 		if err != nil {
 			i := newIssue(e.Path, dest, kAdoptFail, []string{"目錄已存在，接管失敗（已還原，檔案未被改動）：" + err.Error()})
 			return result{kind: oFailed, msg: "接管失敗：" + err.Error(), issue: &i}
 		}
 		recordAdopt(root, e.Path, rec)
 		msg := "目錄已存在，已就地接管"
-		if n := len(rec.Differ) + len(rec.LocalOnly); n > 0 {
-			msg += fmt.Sprintf("（%d 個檔案與遠端不同、%d 個只有本機有，都保留原樣，見紀錄）", len(rec.Differ), len(rec.LocalOnly))
+		if n := len(rec.Differ); n > 0 {
+			msg += fmt.Sprintf("（%d 個檔案與遠端不同，保留原樣，見紀錄）", n)
+		}
+		if n := len(rec.LocalOnly); n > 0 {
+			msg += fmt.Sprintf("（只有本機有的檔案 %d 個，保留原樣：%s）", n, strings.Join(capList(rec.LocalOnly, 5), "、"))
 		}
 		return result{kind: oAdopted, msg: msg}
 	}

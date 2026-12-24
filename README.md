@@ -40,6 +40,7 @@ irm https://raw.githubusercontent.com/ayii0111/metarepo/main/install.ps1 | iex
 - **先拉再推** `mrepo sync --push`：每個 repo（含 meta repo）先 fetch 比對，只落後的 fast-forward，只領先的推送到追蹤的分支。只推已有的 commit，不會自動 commit、不 force、不建立 tag 或 release。分歧的不拉也不推，推送失敗的寫進待處理紀錄。未登記或因標籤略過的 repo 不推。
 - **目錄已存在**：空目錄（或只剩 `.DS_Store`）會直接 clone 進去。目錄非空但不是 repo 時「就地接管」：git 的索引和分支跟上遠端，本機缺少的檔案補上，內容不同的檔案和本機獨有的檔案保留原樣。差異會寫進紀錄，用 `git diff` 就能比較。接管失敗時會還原，檔案不受影響。`mrepo clone` 的目標目錄已存在時也一樣（例如另一台裝置早就有 `~/projects`）。
 - **待處理紀錄** `<meta repo>/.mrepo/issues.md`：無法當下處理的情況都會記在這裡，每項附狀況、可選的處理方式和指令，並標明是否需要用戶決定。每次執行 `sync` 或 `status` 都會重新檢查，已解決的自動消失，全部解決後檔案刪除。這份紀錄只屬於本機，不會被 commit。
+- **本機有、遠端沒有**：本機目錄已存在但遠端 repo 找不到（不存在或沒有權限）、未登記的 repo、接管時只有本機有的檔案，都只在輸出回報，不動也不寫進待處理紀錄。網路或登入問題、本機沒有而 clone 失敗的，仍會記錄。
 - **預覽**：`mrepo sync --dry-run` 只 fetch 不動檔案，列出各 repo 會 clone、接管、更新還是需要處理；加上 `--push` 也會列出要推送的。
 - **repos.tsv**：每行是 `路徑<TAB>remote<TAB>標籤`，remote 為 `-` 代表只在本機。
 - **標籤**：`archived`（預設不拉，放在 `archived/` 下的 repo 會自動加上）、`local`（沒有 remote）、`mac-only` / `win-only` / `linux-only`。

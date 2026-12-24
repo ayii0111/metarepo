@@ -64,6 +64,19 @@ func remoteExists(url string) error {
 	return err
 }
 
+// noRemoteRepo reports whether git's output says the remote repo itself is missing (GitHub
+// answers the same without access). Network and sign-in failures do not count.
+func noRemoteRepo(out string) bool {
+	for _, l := range lines(strings.ToLower(out)) {
+		if strings.Contains(l, "repository not found") ||
+			(strings.HasPrefix(l, "fatal: repository '") && strings.HasSuffix(l, "' not found")) ||
+			strings.Contains(l, "does not appear to be a git repository") {
+			return true
+		}
+	}
+	return false
+}
+
 // scanRepos lists repos under root: a first-level folder that is a repo, or else the
 // repos one level inside it (a category folder). Inside every listed repo, child
 // folders that are repos of their own (e.g. plugins in a marketplace repo that ignores

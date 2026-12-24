@@ -47,6 +47,7 @@ func claudeBlock() string {
 
 ### 同步待處理事項（.mrepo/issues.md，只屬於本機）
 - mrepo sync 永不合併、永不覆蓋：分歧、本機修改擋住更新、remote 不一致、目錄原本就存在（就地接管後的差異檔）等，當下不處理，寫進 ` + "`.mrepo/issues.md`" + `
+- 本機既有目錄有、遠端沒有的目錄或 repo（遠端找不到、未登記、只有本機有的檔案）：sync 只在輸出回報，不寫進 issues.md；agent 也只向用戶回報即可，不要追查、處理或追問
 - 檔案存在 = 本機還有同步問題沒處理。開始工作時若看到它，先簡短告知用戶有幾項；用戶要處理時，逐項照「狀況」「選項」做，標示「需要用戶決定」的先問用戶選哪個選項，不要自行挑會丟失資料的選項（⚠ 標記）
 - 處理完執行 ` + "`mrepo status`" + `：已解決的項目自動移除，全部解決時檔案刪除；不要手動編輯 issues.md
 - 不確定會發生什麼時，先 ` + "`mrepo sync --dry-run`" + ` 預覽
@@ -284,9 +285,11 @@ func cmdClone(o opts) error {
 			return fmt.Errorf("接管失敗（已還原，檔案未被改動）：%v", err)
 		}
 		recordAdopt(dest, ".", rec)
-		if n := len(rec.Differ) + len(rec.LocalOnly); n > 0 {
-			fmt.Printf("! 根目錄有 %d 個檔案與遠端不同、%d 個只有本機有，都保留原樣，見 %s\n",
-				len(rec.Differ), len(rec.LocalOnly), statePath(dest, "issues.md"))
+		if n := len(rec.Differ); n > 0 {
+			fmt.Printf("! 根目錄有 %d 個檔案與遠端不同，保留原樣，見 %s\n", n, statePath(dest, "issues.md"))
+		}
+		if n := len(rec.LocalOnly); n > 0 {
+			fmt.Printf("· 根目錄有 %d 個檔案只有本機有，保留原樣\n", n)
 		}
 	default:
 		if o.dry {

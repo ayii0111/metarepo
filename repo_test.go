@@ -90,10 +90,9 @@ func TestAdoptKeepsLocalFiles(t *testing.T) {
 	if len(iss) != 1 || iss[0].Kind != kAdopt || !strings.Contains(strings.Join(iss[0].Detail, " "), "a.txt") {
 		t.Fatalf("issues = %#v", iss)
 	}
-	// 採用遠端版本 + 刪掉本機獨有 → 紀錄消失
+	// 採用遠端版本 → 紀錄消失；本機獨有的檔案只回報，不留紀錄
 	x := filepath.Join(root, "x")
 	sh(t, x, "checkout", "--", "a.txt")
-	os.Remove(filepath.Join(x, "mine.txt"))
 	if iss := adoptIssues(root); len(iss) != 0 {
 		t.Fatalf("已解決卻還在：%#v", iss)
 	}
