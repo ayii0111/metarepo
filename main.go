@@ -17,10 +17,11 @@ const usage = `mrepo — 用一份清單管理多個 git repo 的 meta repo 工�
         有 gh 時建立 GitHub repo（預設 private）並推送。可重複執行，用來更新。
   mrepo clone <owner/名稱|網址> [目錄] [--all] [--install]
         新裝置用：clone meta repo，再拉取清單中的所有 repo
-  mrepo sync [--all] [--install] [--dry-run]
+  mrepo sync [--push] [--all] [--install] [--dry-run]
         更新 meta repo，clone 缺少的、fast-forward 已存在的；永不合併、永不覆蓋：
         目錄已存在但不是 repo → 就地接管（只補缺少的檔案）；分歧、本機修改擋住等 → 不動
         無法當下處理的都寫進 <meta repo>/.mrepo/issues.md
+        --push：先拉再推，把只領先遠端的 repo 推上去（不 commit、不 force；分歧的不推）
         --all：連 archived 一起；--install：之後執行各 repo 的 install 腳本；--dry-run：只預覽
   mrepo freeze [--push]            掃描本機 repo 更新 repos.tsv（--push：commit 並推送）
   mrepo status [--offline]         列出未提交／未推送／落後、未登記、remote 不存在的 repo，
@@ -111,7 +112,7 @@ func run(cmd string, o opts) error {
 		fmt.Println(root)
 		return nil
 	case "sync":
-		return cmdSync(root, o.all, o.install, o.dry)
+		return cmdSync(root, o.all, o.install, o.push, o.dry)
 	case "freeze":
 		return cmdFreeze(root, o.push)
 	case "status":

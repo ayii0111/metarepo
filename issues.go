@@ -23,6 +23,7 @@ const (
 	kNoUpstream = "沒有追蹤的遠端分支"
 	kFetch      = "fetch 失敗"
 	kClone      = "clone 失敗"
+	kPush       = "推送失敗"
 	kAdopt      = "接管差異"
 	kAdoptFail  = "接管失敗"
 )
@@ -177,6 +178,12 @@ func newIssue(path, dir, kind string, detail []string) Issue {
 		i.Options = []string{
 			"網路或權限的暫時問題：確認後重跑 `mrepo sync`",
 			"remote 已不存在：到 meta repo 的 repos.tsv 修正網址，或在該行第三欄加 `local` 標籤，再 `mrepo freeze --push`",
+		}
+	case kPush:
+		i.Options = []string{
+			"暫時的問題，或遠端剛好有新 commit：重跑 `mrepo sync --push`，會重新拉取比對",
+			"被 hook 或分支保護擋下：依上述訊息修正後，再 `git push`",
+			"沒有寫入權限：fork 後改用自己的 remote，或只留在本機",
 		}
 	case kAdopt:
 		i.Options = []string{

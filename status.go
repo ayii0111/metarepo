@@ -133,6 +133,8 @@ func revalidateIssues(root string, entries []Entry) ([]Issue, error) {
 			seen[o.Path] = true
 			if r := inspect(dir, o.Path, url[o.Path], false, false); r.issue != nil {
 				list = append(list, *r.issue)
+			} else if o.Kind == kPush && r.ahead > 0 { // 還沒推上去
+				list = append(list, o)
 			}
 		}
 	}

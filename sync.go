@@ -15,19 +15,22 @@ const workers = 4
 
 // cmdSync never merges or overwrites: a repo either fast-forwards, gets cloned or adopted,
 // or is left untouched with an issue written to .mrepo/issues.md. dry only fetches.
-func cmdSync(root string, all, install, dry bool) error {
+// With push, a repo strictly ahead of its upstream is pushed after that check.
+func cmdSync(root string, all, install, push, dry bool) error {
 	if dry {
-		fmt.Println("（--dry-run：只 fetch 與檢查，不改動任何檔案，也不寫紀錄）")
+		fmt.Println("（--dry-run：只 fetch 與檢查，不改動任何檔案、不推送，也不寫紀錄）")
 	}
 	var mu sync.Mutex
 	var fresh []Issue
 	processed := map[string]bool{}
+	unpushed := map[string]bool{}
 	counts := map[outcome]int{}
 	show := func(path string, r result) {
 		mu.Lock()
 		defer mu.Unlock()
 		counts[r.kind]++
 		processed[path] = true
+		unpushed[path] = r.issue == nil && r.ahead > 0
 		if r.issue != nil {
 			fresh = append(fresh, *r.issue)
 		}
@@ -42,6 +45,8 @@ func cmdSync(root string, all, install, dry bool) error {
 			}
 		case oUpdated:
 			fmt.Printf("↻ %s：%s\n", name, r.msg)
+		case oPushed:
+			fmt.Printf("⇡ %s：%s\n", name, r.msg)
 		case oCloned:
 			fmt.Printf("⇣ %s\n", name)
 		case oAdopted:
@@ -60,7 +65,11 @@ func cmdSync(root string, all, install, dry bool) error {
 	}
 
 	if remoteURL(root) != "-" {
-		show(".", inspect(root, ".", "", !dry, true))
+		r := inspect(root, ".", "", !dry, true)
+		if push {
+			r = pushAhead(root, ".", r, dry)
+		}
+		show(".", r)
 	}
 	entries, err := readList(root)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -115,7 +124,7 @@ func cmdSync(root string, all, install, dry bool) error {
 			go func() {
 				defer wg.Done()
 				for i := range jobs {
-					r := syncOne(root, entries[i], dry)
+					r := syncOne(root, entries[i], push, dry)
 					ready[i] = r.kind != oFailed
 					show(entries[i].Path, r)
 				}
@@ -129,11 +138,11 @@ func cmdSync(root string, all, install, dry bool) error {
 	}
 
 	if dry {
-		fmt.Printf("預覽：會 clone／接管／更新 %d、需處理 %d、失敗 %d、無變更 %d",
+		fmt.Printf("預覽：會 clone／接管／更新／推送 %d、需處理 %d、失敗 %d、無變更 %d",
 			counts[oWould], counts[oIssue], counts[oFailed], counts[oSame])
 	} else {
-		fmt.Printf("完成：clone %d、接管 %d、更新 %d、無變更 %d、待處理 %d、失敗 %d",
-			counts[oCloned], counts[oAdopted], counts[oUpdated], counts[oSame], counts[oIssue], counts[oFailed])
+		fmt.Printf("完成：clone %d、接管 %d、更新 %d、推送 %d、無變更 %d、待處理 %d、失敗 %d",
+			counts[oCloned], counts[oAdopted], counts[oUpdated], counts[oPushed], counts[oSame], counts[oIssue], counts[oFailed])
 	}
 	for r, n := range skipped {
 		fmt.Printf("、略過 %s %d", r, n)
@@ -146,8 +155,8 @@ func cmdSync(root string, all, install, dry bool) error {
 	if !dry {
 		old := loadIssues(root)
 		list := fresh
-		for _, o := range old { // 這次沒處理到的 repo，舊紀錄保留
-			if o.Kind != kAdopt && !processed[o.Path] {
+		for _, o := range old { // 這次沒處理到的 repo，舊紀錄保留；推送失敗的保留到推上去為止
+			if o.Kind != kAdopt && (!processed[o.Path] || (o.Kind == kPush && unpushed[o.Path])) {
 				list = append(list, o)
 			}
 		}
@@ -182,10 +191,14 @@ func printIssueSummary(root string, list []Issue) {
 	fmt.Printf("! 待處理事項 %d 項（需要你決定 %d 項），已寫入：%s\n", len(list), need, statePath(root, "issues.md"))
 }
 
-func syncOne(root string, e Entry, dry bool) result {
+func syncOne(root string, e Entry, push, dry bool) result {
 	dest := filepath.Join(root, filepath.FromSlash(e.Path))
 	if isRepo(dest) {
-		return inspect(dest, e.Path, e.URL, !dry, true)
+		r := inspect(dest, e.Path, e.URL, !dry, true)
+		if push {
+			r = pushAhead(dest, e.Path, r, dry)
+		}
+		return r
 	}
 	if dirState(dest) == 2 {
 		if dry {

@@ -18,6 +18,7 @@ const (
 	oUpdated                // fast-forward 更新
 	oCloned
 	oAdopted
+	oPushed // sync --push：已推送
 	oWould  // --dry-run：會有變更
 	oIssue  // 不動，留下待處理事項
 	oFailed // clone / 接管失敗：目錄沒有就緒
@@ -27,6 +28,7 @@ type result struct {
 	kind  outcome
 	msg   string
 	issue *Issue
+	ahead int // 只領先遠端時，還沒推送的 commit 數
 }
 
 func lines(s string) []string {
@@ -88,7 +90,7 @@ func inspect(dir, path, wantURL string, apply, fetch bool) result {
 	behind, _ := strconv.Atoi(f[1])
 	if behind == 0 {
 		if ahead > 0 {
-			return result{kind: oSame, msg: fmt.Sprintf("領先 %d 個 commit（未推送）", ahead)}
+			return result{kind: oSame, msg: fmt.Sprintf("領先 %d 個 commit（未推送）", ahead), ahead: ahead}
 		}
 		return result{kind: oSame}
 	}
@@ -106,6 +108,45 @@ func inspect(dir, path, wantURL string, apply, fetch bool) result {
 		return issue(kBlocked, "fast-forward 失敗："+err.Error())
 	}
 	return result{kind: oUpdated, msg: fmt.Sprintf("更新 %d 個 commit", behind)}
+}
+
+// pushAhead pushes a repo that inspect found strictly ahead of its upstream; any other
+// result passes through. It never forces and only sends existing commits, to the tracked
+// branch on origin.
+func pushAhead(dir, path string, r result, dry bool) result {
+	if r.kind != oSame || r.ahead == 0 {
+		return r
+	}
+	fail := func(detail string) result {
+		i := newIssue(path, dir, kPush, []string{fmt.Sprintf("領先 %d 個 commit，沒有推送成功：%s", r.ahead, detail)})
+		return result{kind: oIssue, msg: kPush, issue: &i, ahead: r.ahead}
+	}
+	br, _ := git(dir, "branch", "--show-current")
+	remote, _ := git(dir, "config", "branch."+br+".remote")
+	ref, _ := git(dir, "config", "branch."+br+".merge")
+	if remote != "origin" || ref == "" {
+		return fail("目前分支 " + br + " 追蹤的不是 origin 上的分支")
+	}
+	note := ""
+	if out, _ := git(dir, "status", "--porcelain"); out != "" {
+		note = fmt.Sprintf("（另有 %d 個檔案未提交，不會推送）", countLines(out))
+	}
+	if dry {
+		return result{kind: oWould, msg: fmt.Sprintf("將推送 %d 個 commit%s", r.ahead, note), ahead: r.ahead}
+	}
+	if out, err := git(dir, "push", "-q", "origin", "HEAD:"+ref); err != nil {
+		var why []string // git 的最後一行常只是提示，留下真正的原因
+		for _, l := range lines(out) {
+			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "hint:") {
+				why = append(why, l)
+			}
+		}
+		if len(why) == 0 {
+			why = []string{err.Error()}
+		}
+		return fail(strings.Join(why, " / "))
+	}
+	return result{kind: oPushed, msg: fmt.Sprintf("推送 %d 個 commit%s", r.ahead, note)}
 }
 
 // blockingFiles lists local changes (modified or untracked) to files the incoming commits touch.

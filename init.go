@@ -42,6 +42,7 @@ func claudeBlock() string {
 - 不需同步或限定平台的 repo，在 repos.tsv 第三欄加標籤：archived / local / mac-only / win-only / linux-only
 - 收尾或交接前執行 ` + "`mrepo status`" + `：列出未提交／未推送、未登記、remote 不存在的 repo
 - 其他裝置：` + "`mrepo clone <owner>/<meta repo>`" + `；既有目錄更新用 ` + "`mrepo sync`" + `（會先 pull meta repo；` + "`--all`" + ` 含 archived、` + "`--install`" + ` 跑各 repo 安裝腳本）
+- 批次推送：` + "`mrepo sync --push`" + ` 先拉再推，只推已提交且只領先遠端的 repo；不會 commit、force 或建立 tag／release；分歧的不推，寫進待處理紀錄
 - 更新 mrepo 本身：重新執行安裝指令（mac / linux：` + "`curl -fsSL https://raw.githubusercontent.com/" + toolRepo + "/main/install.sh | MREPO_NO_PROMPT=1 sh`" + `；windows：` + "`$env:MREPO_NO_PROMPT=1; irm https://raw.githubusercontent.com/" + toolRepo + "/main/install.ps1 | iex`" + `），用 ` + "`mrepo version`" + ` 確認
 
 ### 同步待處理事項（.mrepo/issues.md，只屬於本機）
@@ -72,6 +73,7 @@ func readmeBlock(slug, name string) string {
 | 指令 | 說明 |
 | --- | --- |
 | ` + "`mrepo sync`" + ` | 更新 meta repo，clone 缺少的、pull 已存在的（` + "`--all`" + ` 含 archived、` + "`--install`" + ` 跑安裝腳本） |
+| ` + "`mrepo sync --push`" + ` | 先拉再推：把已提交、只領先遠端的 repo 全部推送 |
 | ` + "`mrepo freeze --push`" + ` | 新增／搬移 repo 後更新 repos.tsv 並推送 |
 | ` + "`mrepo status`" + ` | 未提交／未推送、未登記、remote 不存在的 repo |
 
@@ -300,5 +302,5 @@ func cmdClone(o opts) error {
 		return fmt.Errorf("%s 沒有 %s，不是 meta repo", dest, listFile)
 	}
 	saveRoot(dest)
-	return cmdSync(dest, o.all, o.install, o.dry)
+	return cmdSync(dest, o.all, o.install, false, o.dry)
 }
